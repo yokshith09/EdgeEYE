@@ -16,7 +16,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-edge = ["openvino==2026.5.0", "nncf==3.4.0", "tensorrt-cu12==11.5.0.63"]  # export + benchmarks
+# TensorRT 10, not 11: 11 needs NVIDIA ModelOpt for FP16/INT8, which on Windows pins onnx 1.21 / onnxruntime-gpu 1.22
+edge = ["openvino==2026.5.0", "nncf==3.4.0", "tensorrt-cu12==10.16.1.11"]  # export + benchmarks
 dev = ["pytest==9.2.0", "ruff==0.17.6"]
 
 [build-system]

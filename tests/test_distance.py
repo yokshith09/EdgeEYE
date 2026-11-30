@@ -30,5 +30,5 @@ def test_hybrid_switches_methods():
     assert estimate_distance((0, 0, 10, 800), 1000, 500, cfg, cam_height_m=1.5) == pytest.approx(5.0)
     # Far (ground says 30 m) -> height method: 1000 * 0.7 / 35 = 20 m.
     assert estimate_distance((0, 515, 10, 550), 1000, 500, cfg, cam_height_m=1.5) == pytest.approx(20.0)
-    # No camera height -> height method, using the fit when present: 0.5*1000/50 + 1 = 11 m.
-    assert estimate_distance((0, 0, 10, 50), 1000, 500, {**cfg, "fit_a": 0.5, "fit_b": 1.0}) == pytest.approx(11.0)
+    # No camera height -> height method: 1000 * 0.7 / 50 = 14 m.
+    assert estimate_distance((0, 0, 10, 50), 1000, 500, cfg) == pytest.approx(14.0)

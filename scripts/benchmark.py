@@ -34,19 +34,25 @@ def export(weights: Path) -> list[tuple[str, Path, str, bool]]:
     stem = weights.stem
     base = YOLO(weights)
 
-    def once(target: Path, **kw) -> Path:
+    def once(target: Path, **kw) -> Path | None:
+        """Export unless already done; None (variant skipped, reason printed) if the export fails."""
         if not target.exists():
-            produced = Path(base.export(imgsz=640, batch=1, **kw))
+            try:
+                produced = Path(base.export(imgsz=640, batch=1, **kw))
+            except Exception as e:  # noqa: BLE001  any export failure skips only this variant
+                print(f"SKIP {target.name}: {type(e).__name__}: {e}", flush=True)
+                return None
             if produced != target:
                 shutil.move(str(produced), str(target))
         return target
 
-    onnx = once(d / f"{stem}.onnx", format="onnx", simplify=True)
+    # Own name: TensorRT export writes its intermediate ONNX to {stem}.onnx and would overwrite it.
+    onnx = once(d / f"{stem}_fp32.onnx", format="onnx", simplify=True)
     ov32 = once(d / f"{stem}_openvino_model", format="openvino")
     ov8 = once(d / f"{stem}_int8_openvino_model", format="openvino", int8=True, data=str(DATA), fraction=0.25)
     trt16 = once(d / f"{stem}_fp16.engine", format="engine", half=True, device=0)
     trt8 = once(d / f"{stem}_int8.engine", format="engine", int8=True, data=str(DATA), fraction=0.25, device=0)
-    return [
+    variants = [
         ("PyTorch FP32", weights, "cpu", False),
         ("PyTorch FP32", weights, "0", False),
         ("PyTorch FP16", weights, "0", True),
@@ -56,6 +62,7 @@ def export(weights: Path) -> list[tuple[str, Path, str, bool]]:
         ("TensorRT FP16", trt16, "0", True),
         ("TensorRT INT8", trt8, "0", False),
     ]
+    return [v for v in variants if v[1] is not None]
 
 
 def size_mb(p: Path) -> float:

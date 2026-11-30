@@ -12,7 +12,8 @@ Estimators:
                                         being taller than the object, since it includes the top face)
   - A*:     Z = fy * H_true / h        (2a only: true per-object height, geometry-only error)
   - B:      Z = fy * cam_h / (y_bottom - cy)   (flat ground, level camera)
-  - hybrid: B when B < 10 m (ground contact is precise up close), else A-fit
+  - hybrid: B when B < 10 m (ground contact is precise up close), else A. A-fit only helps with
+            projected GT boxes (inflated by the top face); with detector boxes plain A is better.
 Every fitted number is leave-one-scene-out: no object is scored with values fitted on its scene.
 
 Run: .venv\\Scripts\\python scripts\\eval_distance.py [--model runs/detect/.../best.pt]
@@ -145,7 +146,7 @@ def main() -> None:
         r["z_Afit"] = a * r["fy"] / r["h_px"] + b
         r["z_Atrue"] = distance_from_height(r["h_px"], r["H_true"], r["fy"])
         r["z_B"] = distance_from_ground(r["y_bottom"], r["cam_h"], r["fy"], r["cy"])
-        r["z_hybrid"] = r["z_B"] if r["z_B"] < HYBRID_SWITCH_M else r["z_Afit"]
+        r["z_hybrid"] = r["z_B"] if r["z_B"] < HYBRID_SWITCH_M else r["z_A"]
 
     params = {c: {"median_height_m": median_h(c, None), "fit_a": fit(c, None)[0], "fit_b": fit(c, None)[1]}
               for c in ("cone", "barrier")}
@@ -165,7 +166,7 @@ def main() -> None:
     methods = [("z_A", "Method A: fy*H/h, H = class median height"),
                ("z_Afit", "Method A-fit: a*fy/h + b"),
                ("z_B", "Method B: ground plane, fy*cam_h/(y_bottom-cy)"),
-               ("z_hybrid", f"Hybrid: B if B < {HYBRID_SWITCH_M:.0f} m else A-fit")]
+               ("z_hybrid", f"Hybrid: B if B < {HYBRID_SWITCH_M:.0f} m else A")]
     if not args.model:
         methods.insert(2, ("z_Atrue", "Method A*: true per-object height (geometry-only error)"))
     else:
