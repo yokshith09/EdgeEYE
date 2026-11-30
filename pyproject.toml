@@ -1,0 +1,32 @@
+[project]
+name = "edgeeye"
+version = "0.1.0"
+description = "Detect cones, barriers and stop signs, estimate their distance with camera geometry, and benchmark edge-optimized models."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch==2.11.0",          # install from https://download.pytorch.org/whl/cu128 for CUDA
+    "torchvision==0.26.0",
+    "ultralytics==8.4.222",
+    "onnx==1.23.2",
+    "onnxruntime-gpu==1.32.0",
+    "nuscenes-devkit==1.2.0",
+    "numpy==1.26.4",
+    "opencv-python==4.11.0.86",
+    "pyyaml==6.0.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "ruff==0.17.6"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["edgeeye"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

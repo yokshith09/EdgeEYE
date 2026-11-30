@@ -1,0 +1,14 @@
+# Class ids used everywhere (dataset, model, distance).
+# real_height_m = assumed physical height H used by Z = f * H / h.
+# Cone and barrier: measured from nuScenes 3D boxes. Stop sign: standard plate size
+# (nuScenes has no stop-sign class), checked later with the webcam test.
+classes:
+  0:
+    name: cone
+    real_height_m: 0.736  # median 3D-box height, nuScenes-mini (scripts/eval_distance.py)
+  1:
+    name: barrier
+    real_height_m: 1.075  # median 3D-box height, nuScenes-mini (scripts/eval_distance.py)
+  2:
+    name: stop_sign
+    real_height_m: 0.75   # sign plate only, 30 in R1-1 (MUTCD); box covers the plate, not the pole

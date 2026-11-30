@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# large / generated
+data/
+runs/
+weights/
+*.pt
+*.onnx
+*.engine
+*_openvino_model/
+*.egg-info/
