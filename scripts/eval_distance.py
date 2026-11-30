@@ -1,18 +1,26 @@
 """Evaluate monocular distance against nuScenes-mini 3D ground truth (cones, barriers).
 
-For every key-frame camera image (6 cameras) and every cone/barrier fully inside the image:
-  - GT distance Z = depth of the 3D box centre along the camera axis (what both formulas estimate).
-  - "Perfect" 2D box = extent of the 8 projected 3D-box corners.
-  - Method A: Z = fy * H / h      (H = class height prior from configs/classes.yaml)
-  - Method A*: same, but H = the object's own true height -> isolates geometry error from H error.
-  - Method B: Z = fy * cam_height / (y_bottom - cy)   (flat ground, level camera)
-Class heights (median GT height) are fitted leave-one-scene-out, so no object is scored with a
-height fitted on its own scene.
+GT distance Z = depth of the 3D box centre along the camera axis (what both formulas estimate).
+Two box sources:
+  - default (test 2a): "perfect" 2D box = extent of the 8 projected 3D-box corners, objects fully
+    inside the image. Isolates the geometry from detector error.
+  - --model W (test 2b): boxes predicted by detector W, matched to GT (IoU >= 0.5, same class).
+    This is the error the robot actually gets.
+Estimators:
+  - A:      Z = fy * H / h             (H = class median height from the other scenes)
+  - A-fit:  Z = a * fy / h + b         (a, b least squares on the other scenes; b absorbs the box
+                                        being taller than the object, since it includes the top face)
+  - A*:     Z = fy * H_true / h        (2a only: true per-object height, geometry-only error)
+  - B:      Z = fy * cam_h / (y_bottom - cy)   (flat ground, level camera)
+  - hybrid: B when B < 10 m (ground contact is precise up close), else A-fit
+Every fitted number is leave-one-scene-out: no object is scored with values fitted on its scene.
 
-Run: .venv\\Scripts\\python scripts\\eval_distance.py
+Run: .venv\\Scripts\\python scripts\\eval_distance.py [--model runs/detect/.../best.pt]
 """
 
+import argparse
 import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -25,13 +33,17 @@ ROOT = Path(__file__).resolve().parents[1]
 DATAROOT = ROOT / "data" / "raw" / "nuscenes" / "v1.0-mini"
 OUT = ROOT / "runs" / "distance"
 CLASSES = {"movable_object.trafficcone": "cone", "movable_object.barrier": "barrier"}
+CLS_ID = {"cone": 0, "barrier": 1}
 CAMS = ("CAM_FRONT", "CAM_FRONT_LEFT", "CAM_FRONT_RIGHT", "CAM_BACK", "CAM_BACK_LEFT", "CAM_BACK_RIGHT")
 VIS = {"1": "0-40%", "2": "40-60%", "3": "60-80%", "4": "80-100%"}
 BINS = ((0, 10), (10, 20), (20, 30), (30, 60))
+HYBRID_SWITCH_M = 10.0
 
 
-def collect(nusc: NuScenes) -> list[dict]:
+def collect(nusc: NuScenes, full_only: bool) -> list[dict]:
+    """One row per GT cone/barrier visible in a key-frame camera image."""
     rows = []
+    vis_level = BoxVisibility.ALL if full_only else BoxVisibility.ANY
     for scene in nusc.scene:
         tok = scene["first_sample_token"]
         while tok:
@@ -39,7 +51,7 @@ def collect(nusc: NuScenes) -> list[dict]:
             for cam in CAMS:
                 sd = nusc.get("sample_data", sample["data"][cam])
                 cam_h = nusc.get("calibrated_sensor", sd["calibrated_sensor_token"])["translation"][2]
-                _, boxes, K = nusc.get_sample_data(sd["token"], box_vis_level=BoxVisibility.ALL)
+                path, boxes, K = nusc.get_sample_data(sd["token"], box_vis_level=vis_level)
                 for b in boxes:
                     if b.name not in CLASSES:
                         continue
@@ -47,15 +59,49 @@ def collect(nusc: NuScenes) -> list[dict]:
                     if ann["num_lidar_pts"] + ann["num_radar_pts"] == 0:  # standard nuScenes filter
                         continue
                     uv = view_points(b.corners(), K, normalize=True)
+                    x0, x1 = np.clip([uv[0].min(), uv[0].max()], 0, sd["width"])
+                    y0, y1 = np.clip([uv[1].min(), uv[1].max()], 0, sd["height"])
                     rows.append({
-                        "scene": scene["name"], "cam": cam, "cls": CLASSES[b.name],
+                        "scene": scene["name"], "cam": cam, "img": path, "cls": CLASSES[b.name],
                         "vis": VIS[ann["visibility_token"]], "z_gt": float(b.center[2]),
-                        "H_true": float(b.wlh[2]), "h_px": float(uv[1].max() - uv[1].min()),
-                        "y_bottom": float(uv[1].max()), "fy": float(K[1, 1]), "cy": float(K[1, 2]),
-                        "cam_h": float(cam_h),
+                        "H_true": float(b.wlh[2]), "gt_box": (float(x0), float(y0), float(x1), float(y1)),
+                        "h_px": float(y1 - y0), "y_bottom": float(y1),
+                        "fy": float(K[1, 1]), "cy": float(K[1, 2]), "cam_h": float(cam_h),
                     })
             tok = sample["next"]
     return rows
+
+
+def iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def use_detector(rows: list[dict], weights: str) -> list[dict]:
+    """Replace each GT box by its matched detection (greedy by confidence, IoU >= 0.5)."""
+    from ultralytics import YOLO
+
+    model = YOLO(weights)
+    by_img: dict[str, list[dict]] = {}
+    for r in rows:
+        by_img.setdefault(r["img"], []).append(r)
+    matched = []
+    for res in model.predict(list(by_img), stream=True, imgsz=640, conf=0.25, verbose=False):
+        gts = by_img[res.path]
+        used = set()
+        for (x0, y0, x1, y1), c, _ in sorted(zip(res.boxes.xyxy.tolist(), res.boxes.cls.tolist(),
+                                                 res.boxes.conf.tolist()), key=lambda t: -t[2]):
+            best, best_iou = None, 0.5
+            for i, g in enumerate(gts):
+                if i not in used and CLS_ID[g["cls"]] == int(c) and iou(g["gt_box"], (x0, y0, x1, y1)) >= best_iou:
+                    best, best_iou = i, iou(g["gt_box"], (x0, y0, x1, y1))
+            if best is not None:
+                used.add(best)
+                matched.append({**gts[best], "h_px": y1 - y0, "y_bottom": y1})
+    return matched
 
 
 def summary(rows: list[dict], key: str) -> list[str]:
@@ -74,57 +120,72 @@ def summary(rows: list[dict], key: str) -> list[str]:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", help="detector weights; omit for perfect GT boxes (test 2a)")
+    args = ap.parse_args()
+    tag = "det" if args.model else "gt"
+
     nusc = NuScenes("v1.0-mini", dataroot=str(DATAROOT), verbose=False)
-    rows = collect(nusc)
+    gt_rows = collect(nusc, full_only=not args.model)
+    rows = use_detector(gt_rows, args.model) if args.model else gt_rows
     scenes = sorted({r["scene"] for r in rows})
-    # Leave-one-scene-out: each scene's objects use heights fitted on the OTHER scenes only.
+
     def median_h(cls: str, exclude: str | None) -> float:
         return float(np.median([r["H_true"] for r in rows if r["cls"] == cls and r["scene"] != exclude]))
 
-    H_loso = {(s, c): median_h(c, s) for s in scenes for c in ("cone", "barrier")}
-    H = {c: median_h(c, None) for c in ("cone", "barrier")}  # final values for configs/classes.yaml
-    # Method A-fit: Z = a*(fy/h) + b per class, least squares on the other scenes. `a` acts as an
-    # effective height and `b` absorbs the box-taller-than-object offset (box includes the top face).
     def fit(cls: str, exclude: str | None) -> tuple[float, float]:
         r = [x for x in rows if x["cls"] == cls and x["scene"] != exclude]
         a, b = np.polyfit([x["fy"] / x["h_px"] for x in r], [x["z_gt"] for x in r], 1)
         return float(a), float(b)
 
-    fit_loso = {(s, c): fit(c, s) for s in scenes for c in ("cone", "barrier")}
-    fit_all = {c: fit(c, None) for c in ("cone", "barrier")}
-    test = rows
-    for r in test:
-        r["H_used"] = H_loso[(r["scene"], r["cls"])]
-        r["z_A"] = distance_from_height(r["h_px"], r["H_used"], r["fy"])
-        a, b = fit_loso[(r["scene"], r["cls"])]
+    for r in rows:
+        H = median_h(r["cls"], r["scene"])
+        a, b = fit(r["cls"], r["scene"])
+        r["z_A"] = distance_from_height(r["h_px"], H, r["fy"])
         r["z_Afit"] = a * r["fy"] / r["h_px"] + b
         r["z_Atrue"] = distance_from_height(r["h_px"], r["H_true"], r["fy"])
         r["z_B"] = distance_from_ground(r["y_bottom"], r["cam_h"], r["fy"], r["cy"])
+        r["z_hybrid"] = r["z_B"] if r["z_B"] < HYBRID_SWITCH_M else r["z_Afit"]
 
+    params = {c: {"median_height_m": median_h(c, None), "fit_a": fit(c, None)[0], "fit_b": fit(c, None)[1]}
+              for c in ("cone", "barrier")}
     OUT.mkdir(parents=True, exist_ok=True)
-    with open(OUT / "gt_boxes.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(test[0]))
+    (OUT / f"{tag}_params.json").write_text(json.dumps(params, indent=2))
+    with open(OUT / f"{tag}_objects.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=[k for k in rows[0] if k not in ("img", "gt_box")], extrasaction="ignore")
         w.writeheader()
-        w.writerows(test)
+        w.writerows(rows)
 
-    report = [f"objects: {len(rows)} in {len(scenes)} scenes, leave-one-scene-out height calibration",
-              "median GT height over all scenes (use in configs): "
-              + ", ".join(f"{c} {h:.3f} m" for c, h in H.items()),
-              "A-fit on all scenes (a, b): "
-              + ", ".join(f"{c} a={a:.3f} b={b:+.2f}" for c, (a, b) in fit_all.items())]
-    for key, title in (("z_A", "Method A: fy*H/h, H = class median from other scenes"),
-                       ("z_Afit", "Method A-fit: a*fy/h + b, fitted on other scenes"),
-                       ("z_Atrue", "Method A*: true per-object height (geometry-only error)"),
-                       ("z_B", "Method B: ground plane, fy*cam_h/(y_bottom-cy)")):
-        report += ["", title] + summary(test, key)
-    report += ["", "Method A by visibility (all ranges)"]
+    report = [f"box source: {args.model or 'projected GT 3D boxes, fully in image'}",
+              f"objects: {len(rows)} in {len(scenes)} scenes"
+              + (f" (matched {len(rows)}/{len(gt_rows)} GT = {len(rows)/len(gt_rows):.1%} recall @IoU0.5)"
+                 if args.model else ""),
+              "fitted on all scenes: " + json.dumps({c: {k: round(v, 3) for k, v in p.items()}
+                                                    for c, p in params.items()})]
+    methods = [("z_A", "Method A: fy*H/h, H = class median height"),
+               ("z_Afit", "Method A-fit: a*fy/h + b"),
+               ("z_B", "Method B: ground plane, fy*cam_h/(y_bottom-cy)"),
+               ("z_hybrid", f"Hybrid: B if B < {HYBRID_SWITCH_M:.0f} m else A-fit")]
+    if not args.model:
+        methods.insert(2, ("z_Atrue", "Method A*: true per-object height (geometry-only error)"))
+    else:
+        report += ["", "Detection recall by true distance (IoU >= 0.5, conf >= 0.25)"]
+        for cls in ("cone", "barrier"):
+            for lo, hi in BINS:
+                n_gt = sum(1 for g in gt_rows if g["cls"] == cls and lo <= g["z_gt"] < hi)
+                n_ok = sum(1 for r in rows if r["cls"] == cls and lo <= r["z_gt"] < hi)
+                if n_gt:
+                    report.append(f"  {cls:<8}{f'{lo}-{hi}m':>8}  {n_ok:>5}/{n_gt:<5} = {n_ok / n_gt:.1%}")
+    for key, title in methods:
+        report += ["", title] + summary(rows, key)
+    report += ["", "Hybrid by visibility (all ranges)"]
     for v in VIS.values():
-        r = [x for x in test if x["vis"] == v]
+        r = [x for x in rows if x["vis"] == v]
         if r:
-            rel = [abs(x["z_A"] - x["z_gt"]) / x["z_gt"] for x in r]
+            rel = [abs(x["z_hybrid"] - x["z_gt"]) / x["z_gt"] for x in r]
             report.append(f"  visibility {v:<8} n={len(r):<5} median rel error {np.median(rel):.1%}")
     text = "\n".join(report)
-    (OUT / "gt_report.txt").write_text(text + "\n")
+    (OUT / f"{tag}_report.txt").write_text(text + "\n")
     print(text)
 
 

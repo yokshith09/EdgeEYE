@@ -1,4 +1,4 @@
-﻿"""Fine-tune a COCO-pretrained YOLO26 on the merged EdgeEYE dataset (cone, barrier, stop_sign).
+"""Fine-tune a COCO-pretrained YOLO26 on the merged EdgeEYE dataset (cone, barrier, stop_sign).
 
 Transfer learning: the backbone already knows edges, shapes and textures from COCO, so only the
 task-specific parts have to adapt. Ultralytics keeps every pretrained weight whose shape still

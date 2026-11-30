@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from edgeeye.distance import distance_from_ground, distance_from_height
+from edgeeye.distance import distance_from_ground, distance_from_height, estimate_distance
 
 
 def test_height_method_round_trip():
@@ -22,3 +22,13 @@ def test_ground_method_round_trip():
 
 def test_ground_method_above_horizon_is_inf():
     assert math.isinf(distance_from_ground(400, 1.5, 1000, 500))
+
+
+def test_hybrid_switches_methods():
+    cfg = {"real_height_m": 0.7}
+    # Near (ground says 5 m) -> ground method; box height is ignored.
+    assert estimate_distance((0, 0, 10, 800), 1000, 500, cfg, cam_height_m=1.5) == pytest.approx(5.0)
+    # Far (ground says 30 m) -> height method: 1000 * 0.7 / 35 = 20 m.
+    assert estimate_distance((0, 515, 10, 550), 1000, 500, cfg, cam_height_m=1.5) == pytest.approx(20.0)
+    # No camera height -> height method, using the fit when present: 0.5*1000/50 + 1 = 11 m.
+    assert estimate_distance((0, 0, 10, 50), 1000, 500, {**cfg, "fit_a": 0.5, "fit_b": 1.0}) == pytest.approx(11.0)

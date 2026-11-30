@@ -16,6 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+edge = ["openvino==2026.5.0", "nncf==3.4.0", "tensorrt-cu12==11.5.0.63"]  # export + benchmarks
 dev = ["pytest==9.2.0", "ruff==0.17.6"]
 
 [build-system]
