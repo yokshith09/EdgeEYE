@@ -9,11 +9,11 @@ before and after.
 
 | Result | Value | Where |
 |---|---|---|
-| Detection, test split (2,708 images) | **mAP50 0.784**, mAP50-95 0.529 | [Detection](#1-detection-transfer-learning) |
+| Detection, test split (2,708 images) | **mAP50 0.791**, mAP50-95 0.535 | [Detection](#1-detection-transfer-learning) |
 | Distance, cones (detector boxes, nuScenes 3D ground truth) | **3–5 % median error**, 0–60 m | [Distance](#2-distance-estimation) |
-| Distance, barriers | 7 % (< 10 m) to 16 % (10–20 m) | [Distance](#2-distance-estimation) |
-| Edge speed, GPU (TensorRT FP16) | **161 FPS** (52 FPS PyTorch), −0.006 mAP50 | [Edge](#3-edge-optimization) |
-| Edge speed, CPU (OpenVINO INT8) | **34 FPS** (26 FPS PyTorch), 3.3 MB model | [Edge](#3-edge-optimization) |
+| Distance, barriers | 7 % (< 10 m) to 17 % (10–20 m) | [Distance](#2-distance-estimation) |
+| Edge speed, GPU (TensorRT FP16) | **145 FPS** (53 FPS PyTorch), −0.005 mAP50 | [Edge](#3-edge-optimization) |
+| Edge speed, CPU (OpenVINO INT8) | **35 FPS** (26 FPS PyTorch), 3.3 MB model | [Edge](#3-edge-optimization) |
 
 Dev machine (also the "edge" device for all timings): Ryzen 7 7735HS (8 cores), RTX 3050 Laptop
 6 GB, 16 GB RAM, Windows 11.
@@ -56,16 +56,20 @@ stop signs come only from COCO's human labels.
 
 **Training.** 640 px, batch 16, 30 epochs, AdamW (Ultralytics auto), mosaic off for the last 10
 epochs, seed 0, deterministic. 2.3 h on the RTX 3050. Validation mAP50 was still rising at epoch 30
-(0.605 → 0.768), so more epochs would likely help a little.
+(0.605 → 0.768), so training continued for 10 more epochs from that checkpoint (run
+`yolo26n_640_ft10`, 55 min): AdamW at a fixed lower start LR of 0.0005 with no warm-up, so a
+converged model is refined rather than knocked back, mosaic off for the last 5. Validation mAP50
+0.768 → **0.771**, mAP50-95 0.518 → **0.523**; the continued model was chosen on these validation
+numbers alone. The test split confirmed it afterwards: 0.784 → 0.791 mAP50.
 
-**Test-set result** (`runs/eval/test_yolo26n`, never used for any choice):
+**Test-set result** (final model, test split never used for any choice):
 
 | Class | Images | Instances | Precision | Recall | mAP50 | mAP50-95 |
 |---|---|---|---|---|---|---|
-| all | 2,708 | 17,617 | 0.836 | 0.709 | **0.784** | **0.529** |
-| cone | 2,073 | 8,085 | 0.838 | 0.714 | 0.783 | 0.450 |
-| barrier | 1,312 | 9,457 | 0.813 | 0.618 | 0.721 | 0.447 |
-| stop sign | 69 | 75 | 0.856 | 0.795 | 0.849 | 0.689 |
+| all | 2,708 | 17,617 | 0.836 | 0.714 | **0.791** | **0.535** |
+| cone | 2,073 | 8,085 | 0.835 | 0.726 | 0.793 | 0.455 |
+| barrier | 1,312 | 9,457 | 0.804 | 0.630 | 0.724 | 0.453 |
+| stop sign | 69 | 75 | 0.868 | 0.787 | 0.856 | 0.698 |
 
 The stop-sign row rests on only 75 instances, so its uncertainty is large. Barrier recall is
 the weakest: barriers vary widely in type and are often long and partly hidden.
@@ -105,33 +109,33 @@ Two tests:
 
 | Class | Range | n | Mean abs. error | Bias | Median rel. error |
 |---|---|---|---|---|---|
-| cone | 0–10 m | 217 | 0.46 m | −0.17 m | **4.9 %** |
-| cone | 10–20 m | 317 | 0.81 m | −0.54 m | **3.3 %** |
-| cone | 20–30 m | 113 | 1.22 m | −0.85 m | **4.3 %** |
-| cone | 30–60 m | 42 | 2.54 m | −1.44 m | **5.0 %** |
-| barrier | 0–10 m | 166 | 0.63 m | −0.09 m | **7.0 %** |
-| barrier | 10–20 m | 582 | 2.42 m | +0.65 m | 16.1 % |
-| barrier | 20–30 m | 124 | 2.32 m | −1.92 m | 10.2 % |
-| barrier | 30–60 m | 257 | 3.97 m | −3.53 m | 8.9 % |
+| cone | 0–10 m | 217 | 0.47 m | −0.16 m | **4.9 %** |
+| cone | 10–20 m | 318 | 0.84 m | −0.57 m | **3.3 %** |
+| cone | 20–30 m | 113 | 1.21 m | −0.68 m | **4.4 %** |
+| cone | 30–60 m | 45 | 2.67 m | −1.44 m | **5.8 %** |
+| barrier | 0–10 m | 167 | 0.63 m | −0.13 m | **6.8 %** |
+| barrier | 10–20 m | 577 | 2.50 m | +0.68 m | 17.0 % |
+| barrier | 20–30 m | 150 | 2.25 m | −1.46 m | 9.8 % |
+| barrier | 30–60 m | 247 | 3.83 m | −3.49 m | 8.8 % |
 
 Median relative error over all objects, by method (test 2b):
 
 | Method | Cone | Barrier |
 |---|---|---|
-| A, `fy·H/h` | 3.4 % | 13.9 % |
-| A-fit, `a·fy/h + b` (least squares) | 9.6 % | 16.5 % |
-| B, ground plane | 7.9 % | 16.0 % |
-| **Hybrid, B < 10 m else A** | 3.9 % | 12.5 % |
+| A, `fy·H/h` | 3.4 % | 14.2 % |
+| A-fit, `a·fy/h + b` (least squares) | 9.4 % | 17.1 % |
+| B, ground plane | 7.8 % | 15.1 % |
+| **Hybrid, B < 10 m else A** | 4.2 % | 12.8 % |
 
 For cones, pure A has a slightly lower median than the hybrid, but the hybrid halves the error where
-it matters for a robot: 0.46 m vs 1.03 m mean error under 10 m. The 10 m switch was set before
+it matters for a robot: 0.47 m vs 1.04 m mean error under 10 m. The 10 m switch was set before
 test 2b and was not tuned on it.
 
 Detection recall by true distance (IoU ≥ 0.5, conf ≥ 0.25), which limits what distance can
-be given at all: cones 65 % (0–10 m, many are cut off by the image edge), 89 % (10–20 m),
-86 % (20–30 m), 38 % (30–60 m); barriers 66 %, 67 %, 37 %, 39 %.
+be given at all: cones 65 % (0–10 m, many are cut off by the image edge), 90 % (10–20 m),
+86 % (20–30 m), 41 % (30–60 m); barriers 67 %, 66 %, 45 %, 37 %.
 
-Error grows when objects are partly hidden: median 7.7 % at 80–100 % visibility, 15.9 % at
+Error grows when objects are partly hidden: median 7.9 % at 80–100 % visibility, 15.4 % at
 0–40 %.
 
 ### Findings worth knowing
@@ -140,7 +144,7 @@ Error grows when objects are partly hidden: median 7.7 % at 80–100 % visibilit
    2D box includes the top face and is taller than the object looks. Method A therefore reads
    ~10 % short on 2a (median bias −1.3 m for cones at 10–20 m). A fitted `Z = a·fy/h + b` corrected
    that (cone 7–9 %), but on real detector boxes, which hug the visible object, the same fit is
-   *worse* than plain A (9.6 % vs 3.4 %). The fit was learning the projection artefact, so it was
+   *worse* than plain A (9.4 % vs 3.4 %). The fit was learning the projection artefact, so it was
    removed and the deployed estimator uses the plain formula. Full 2a tables:
    `runs/distance/gt_report.txt`.
 2. **Ground plane fails far away.** Beyond 20 m method B errs by 12–40 %: road slope and vehicle
@@ -166,29 +170,32 @@ the validation split (25 %), never the test split.
 
 | Variant | Device | FPS (end-to-end) | Inference ms | mAP50 | mAP50-95 | Size MB |
 |---|---|---|---|---|---|---|
-| PyTorch FP32 | CPU | 26.3 | 33.8 | 0.785 | 0.530 | 5.4 |
-| PyTorch FP32 | GPU | 52.1 | 15.1 | 0.785 | 0.530 | 5.4 |
-| PyTorch FP16 | GPU | 48.2 | 16.8 | 0.784 | 0.527 | 5.4 |
-| ONNX FP32 | CPU | 27.6 | 29.6 | 0.779 | 0.532 | 9.9 |
-| OpenVINO FP32 | CPU | 22.5 | 39.7 | 0.779 | 0.532 | 10.0 |
-| OpenVINO INT8 | CPU | 34.0 | 24.4 | 0.778 | 0.528 | 3.3 |
-| TensorRT FP16 | GPU | 160.8 | 2.2 | 0.779 | 0.529 | 8.5 |
-| TensorRT INT8 | GPU | 158.1 | 2.2 | 0.760 | 0.496 | 5.7 |
+| PyTorch FP32 | CPU | 26.4 | 33.7 | 0.791 | 0.535 | 5.4 |
+| PyTorch FP32 | GPU | 52.9 | 14.8 | 0.791 | 0.535 | 5.4 |
+| PyTorch FP16 | GPU | 44.7 | 18.1 | 0.790 | 0.534 | 5.4 |
+| ONNX FP32 | CPU | 30.2 | 27.7 | 0.786 | 0.533 | 9.9 |
+| OpenVINO FP32 | CPU | 24.3 | 36.7 | 0.786 | 0.533 | 10.0 |
+| OpenVINO INT8 | CPU | 35.4 | 23.6 | 0.782 | 0.526 | 3.3 |
+| TensorRT FP16 | GPU | 144.9 | 2.3 | 0.786 | 0.531 | 8.5 |
+| TensorRT INT8 | GPU | 149.6 | 2.3 | 0.757 | 0.489 | 5.7 |
+
+Laptop timings vary run to run (temperature, power state): the same benchmark on the 30-epoch
+model gave TensorRT FP16 161 FPS. Treat differences under ~10 % as noise.
 
 What the numbers show:
 
-- **GPU: TensorRT FP16 is the pick.** 2.2 ms network time vs 15.1 ms for PyTorch FP32 (6.9×
-  faster), 161 vs 52 FPS end to end, for −0.006 mAP50. At this speed the remaining 4 ms of the
-  6.2 ms frame is Python pre/post-processing, not the network.
-- **TensorRT INT8 adds nothing here.** Same speed as FP16 (the 2.5 M-parameter model is too small
-  for INT8 math to matter on this GPU) and −1.9 mAP50 / −3.3 mAP50-95. Not worth it.
-- **CPU: OpenVINO INT8 is the pick.** 34 FPS vs 26 for PyTorch (1.3×), 24 ms network time vs 34 ms,
-  a 3.3 MB model (vs 9.9 MB FP32 ONNX), and only −0.001 mAP50 vs the FP32 export.
+- **GPU: TensorRT FP16 is the pick.** 2.3 ms network time vs 14.8 ms for PyTorch FP32 (6.4×
+  faster), 145 vs 53 FPS end to end, for −0.005 mAP50. At this speed most of the 6.9 ms frame
+  is Python pre/post-processing, not the network.
+- **TensorRT INT8 adds nothing here.** Same speed as FP16 within noise (the 2.5 M-parameter model
+  is too small for INT8 math to matter on this GPU) and −2.9 mAP50 / −4.2 mAP50-95. Not worth it.
+- **CPU: OpenVINO INT8 is the pick.** 35 FPS vs 26 for PyTorch (1.3×), 24 ms network time vs 34 ms,
+  a 3.3 MB model (vs 9.9 MB FP32 ONNX), for −0.004 mAP50 vs the FP32 export.
 - **OpenVINO FP32 is slower than ONNX Runtime on this AMD CPU**; OpenVINO is tuned for Intel
   CPUs, so this ranking may differ on Intel hardware.
 - **PyTorch FP16 is not faster than FP32** at batch 1: the run time is framework overhead, not math.
-- **Exports score 0.006 mAP50 below PyTorch but 0.002 mAP50-95 above**, FP32 ONNX included, so the
-  difference is not precision. The likely cause (not isolated) is input shape: exported models take
+- **Exports score ~0.005 mAP50 below PyTorch**, FP32 ONNX included, so the difference is not
+  precision. The likely cause (not isolated) is input shape: exported models take
   a fixed 640×640 input, while PyTorch pads each image only as much as needed.
 - `.pt` is smaller than FP32 ONNX because Ultralytics stores checkpoint weights in FP16.
 
@@ -216,7 +223,7 @@ same as method B: it assumes flat ground and a level camera, so the warped road 
 and beyond ~30 m. Buildings and cars are not on the ground plane, so they appear stretched.
 
 ```powershell
-.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
+.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640_ft10/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
 ```
 
 Optical flow and epipolar depth (the other optional extras) are not implemented.
@@ -237,7 +244,7 @@ against calibrated 3D ground truth; this would add a test on a camera the model 
    to record 30 frames at each and type the true distance. A printed A4 stop sign is about
    0.20 m tall, so pass `--height 0.20`.
    ```powershell
-   .venv\Scripts\python scripts\webcam_distance_test.py --weights runs/detect/yolo26n_640/weights/best.pt --cls 2 --height 0.20
+   .venv\Scripts\python scripts\webcam_distance_test.py --weights runs/detect/yolo26n_640_ft10/weights/best.pt --cls 2 --height 0.20
    ```
    Results: `runs/webcam_test/results.csv` and an error table.
 
@@ -261,12 +268,13 @@ uv pip install --python .venv --reinstall-package opencv-python opencv-python==4
 
 # 3. Train, test, distance, benchmark, demo
 .venv\Scripts\python scripts\train.py --model yolo26n --epochs 30
-.venv\Scripts\python -c "from ultralytics import YOLO; YOLO('runs/detect/yolo26n_640/weights/best.pt').val(data='data/edgeeye/edgeeye.yaml', split='test')"
+.venv\Scripts\python scripts\train.py --model yolo26n --weights runs/detect/yolo26n_640/weights/best.pt --name yolo26n_640_ft10 --epochs 10 --lr0 0.0005 --close-mosaic 5
+.venv\Scripts\python -c "from ultralytics import YOLO; YOLO('runs/detect/yolo26n_640_ft10/weights/best.pt').val(data='data/edgeeye/edgeeye.yaml', split='test')"
 .venv\Scripts\python scripts\eval_distance.py                       # test 2a
-.venv\Scripts\python scripts\eval_distance.py --model runs/detect/yolo26n_640/weights/best.pt
-.venv\Scripts\python scripts\benchmark.py --weights runs/detect/yolo26n_640/weights/best.pt
-.venv\Scripts\python scripts\annotate.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder|video|0> --calib configs/calib_nuscenes_cam_front.json
-.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
+.venv\Scripts\python scripts\eval_distance.py --model runs/detect/yolo26n_640_ft10/weights/best.pt
+.venv\Scripts\python scripts\benchmark.py --weights runs/detect/yolo26n_640_ft10/weights/best.pt
+.venv\Scripts\python scripts\annotate.py --weights runs/detect/yolo26n_640_ft10/weights/best.pt --source <image|folder|video|0> --calib configs/calib_nuscenes_cam_front.json
+.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640_ft10/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
 ```
 
 `annotate.py` accepts any exported format (`.onnx`, `.engine`, `_openvino_model/`) as `--weights`,
