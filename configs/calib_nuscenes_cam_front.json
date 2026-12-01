@@ -1,7 +1,10 @@
 {
   "source": "nuScenes-mini CAM_FRONT, scene-0061",
+  "fx": 1266.417203046554,
   "fy": 1266.417203046554,
+  "cx": 816.2670197447984,
   "cy": 491.50706579294757,
+  "image_width": 1600,
   "image_height": 900,
   "cam_height_m": 1.511
 }

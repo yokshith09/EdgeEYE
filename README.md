@@ -187,14 +187,39 @@ without sparse kernels, and structured pruning of a 2.5 M-parameter nano model c
 needs a retraining cycle to recover. The assignment's alternatives, a lightweight backbone
 (YOLO26n) and quantization (FP16, INT8), are both covered above.
 
-## 4. Real-world check with a webcam (needs a person)
+## 4. Extra: bird's-eye view (BEV homography)
 
-The nuScenes test uses the dataset's calibrated cameras. To check the whole pipeline on new
-hardware:
+![Camera view and top-down map](docs/demo/bev-scene-0061.jpg)
 
-1. **Calibrate.** Print a 9×6 inner-corner checkerboard and hold it in ~15 poses (tilted, near,
-   far, frame corners). Press SPACE to capture, Q to solve. Writes `configs/calib_webcam.json`;
-   a good reprojection error is below 0.5 px.
+`scripts/bev.py` turns each frame into a top-down metric map, the view a robot's planner needs.
+
+- **Road warp.** For a level camera at height `h`, a ground point at lateral `X`, depth `Z` appears
+  at `u = cx + fx·X/Z`, `v = cy + fy·h/Z`. Ground plane to image is a plane-to-plane mapping, a
+  3×3 homography, so four ground points fix it (`edgeeye/bev.py`, checked by `tests/test_bev.py`
+  on a fifth point). `cv2.warpPerspective` then draws the road from above.
+- **Objects.** Each detection is placed at depth `Z` from the hybrid distance estimate and
+  lateral offset `X = (u − cx)·Z / fx`, using the box's bottom-centre column `u`.
+
+BEV does not make distances more accurate: it uses the same geometry, shown from above. Its value
+is giving lateral position too, so a planner sees which cones are in its lane. Limits are the
+same as method B: it assumes flat ground and a level camera, so the warped road smears on slopes
+and beyond ~30 m. Buildings and cars are not on the ground plane, so they appear stretched.
+
+```powershell
+.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
+```
+
+Optical flow and epipolar depth (the other optional extras) are not implemented.
+
+## 5. Optional: real-world check with a webcam (needs a person)
+
+Not required by the assignment and not yet run. The nuScenes tests above already measure distance
+against calibrated 3D ground truth; this would add a test on a camera the model never saw.
+
+1. **Calibrate.** Show a 9×6 inner-corner checkerboard (printed on card, or full-screen on a phone
+   or monitor, which is flat too) in ~15 poses (tilted, near, far, frame corners). Press SPACE to
+   capture, Q to solve. Writes `configs/calib_webcam.json`; a good reprojection error is below
+   0.5 px.
    ```powershell
    .venv\Scripts\python scripts\calibrate_webcam.py --cols 9 --rows 6
    ```
@@ -205,8 +230,6 @@ hardware:
    .venv\Scripts\python scripts\webcam_distance_test.py --weights runs/detect/yolo26n_640/weights/best.pt --cls 2 --height 0.20
    ```
    Results: `runs/webcam_test/results.csv` and an error table.
-
-Status: scripts ready, test not yet run.
 
 ## Reproduce
 
@@ -233,6 +256,7 @@ uv pip install --python .venv --reinstall-package opencv-python opencv-python==4
 .venv\Scripts\python scripts\eval_distance.py --model runs/detect/yolo26n_640/weights/best.pt
 .venv\Scripts\python scripts\benchmark.py --weights runs/detect/yolo26n_640/weights/best.pt
 .venv\Scripts\python scripts\annotate.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder|video|0> --calib configs/calib_nuscenes_cam_front.json
+.venv\Scripts\python scripts\bev.py --weights runs/detect/yolo26n_640/weights/best.pt --source <image|folder> --calib configs/calib_nuscenes_cam_front.json
 ```
 
 `annotate.py` accepts any exported format (`.onnx`, `.engine`, `_openvino_model/`) as `--weights`,
@@ -249,6 +273,7 @@ scripts/build_dataset.py   leak-free train/val/test split
 scripts/train.py           fine-tuning
 scripts/eval_distance.py   distance tests 2a / 2b against nuScenes 3D boxes
 scripts/annotate.py        inference with "Class, X.Xm" labels
+edgeeye/bev.py, scripts/bev.py   bird's-eye view (ground-plane homography)
 scripts/benchmark.py       export + CPU/GPU speed and accuracy table
 scripts/calibrate_webcam.py, scripts/webcam_distance_test.py   real-world check
 tests/                     unit tests (pytest)
