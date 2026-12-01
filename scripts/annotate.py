@@ -50,7 +50,7 @@ def main() -> None:
         for (x0, y0, x1, y1), c in zip(r.boxes.xyxy.tolist(), r.boxes.cls.tolist()):
             c = int(c)
             z = estimate_distance((x0, y0, x1, y1), fy, cy, classes[c], calib.get("cam_height_m"))
-            name = classes[c]["name"].replace("_", " ").capitalize()
+            name = classes[c]["name"].replace("_", " ").title()  # "Cone", "Barrier", "Stop Sign"
             label = f"{name}, {z:.1f}m"
             cv2.rectangle(img, (int(x0), int(y0)), (int(x1), int(y1)), COLORS[c], 2)
             (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)

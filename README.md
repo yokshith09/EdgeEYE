@@ -33,6 +33,12 @@ covers the "lightweight backbone" option for the edge requirement from the start
 | 0 cone, 1 barrier | [nuImages](https://www.nuscenes.org/nuimages) (2D boxes, `movable_object.trafficcone`, `movable_object.barrier`) | Real driving scenes, the same camera setup as the nuScenes distance ground truth |
 | 2 stop sign | [COCO 2017](https://cocodataset.org) category 13 | nuImages has no stop-sign class |
 
+*Why not BDD100K* (suggested, optional in the brief): its 10 detection classes are pedestrian,
+rider, car, truck, bus, train, motorcycle, bicycle, traffic light and traffic sign
+([BDD100K](https://github.com/bdd100k/bdd100k)). There is no cone or barrier class, and stop signs
+are folded into the generic "traffic sign", so it cannot supervise any of the three target classes. nuImages labels cones and barriers directly, and its sister dataset nuScenes
+provides the 3D ground truth used to test distance.
+
 Splits never share a source image or driving log:
 
 | Split | Built from | Images | Cones | Barriers | Stop signs |
@@ -142,6 +148,10 @@ Error grows when objects are partly hidden: median 7.7 % at 80–100 % visibilit
 3. **Barriers are the hard class.** One "barrier" height has to cover concrete jersey barriers,
    plastic water barriers and fences, so A is off by the spread of real heights (on 2a, using each object's true height lowers the
    barrier error in three of four ranges: 25.9→14.6 %, 14.0→9.7 %, 18.0→6.2 %).
+
+**Stop-sign distance is not measured against ground truth.** nuScenes has no stop-sign class, so
+stop signs use the same formulas with the standard plate height (0.75 m), untested. A
+non-standard sign size (e.g. 0.6 m plates, printed signs) scales the estimate by the same ratio.
 
 Caveat: nuImages (training) and nuScenes (distance test) come from the same fleet and cities.
 The images differ, but this is not a cross-domain test. The webcam test below is.
